@@ -17,12 +17,16 @@ jobs:
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: 19:30부터 20:25까지 반복 수집
+      - name: 19:30부터 20:25까지 반복 수집하고 텔레그램으로 알림
         env:
           DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TARGET_DATE: ${{ inputs.date }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -34,8 +38,11 @@ jobs:
           fi
           prev=""; ok=1
           while true; do
+            last=""
+            if [ "$EVENT" != "schedule" ] || [ "$(now)" -ge 2025 ]; then last="final"; fi
             if python collect.py; then ok=0; else ok=1; fi
-            cur=$(python -c "import json,hashlib;d=json.load(open('data/latest.json'));print(hashlib.md5(json.dumps([d['target_date'],d['listings'],d['errors']]).encode()).hexdigest())" || echo none)
+            python notify.py $last || ok=1
+            cur=$(python -c "import json,hashlib,glob;d=json.load(open('data/latest.json'));print(hashlib.md5(json.dumps([d['target_date'],d['listings'],d['errors'],[open(f).read() for f in sorted(glob.glob('data/sent/*'))]]).encode()).hexdigest())" || echo none)
             if [ "$cur" != "$prev" ]; then
               git add data
               git diff --cached --quiet || { git commit -qm "경쟁률 수집 $(now)"; git push -q; }
@@ -43,7 +50,7 @@ jobs:
             else
               git checkout -q -- data; git clean -fdq data
             fi
-            if [ "$EVENT" != "schedule" ] || [ "$(now)" -ge 2025 ]; then break; fi
+            if [ -n "$last" ]; then break; fi
             sleep 60
           done
           exit $ok
